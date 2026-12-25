@@ -966,7 +966,9 @@ impl WalkDirectoryEntry {
         if metadata.is_dir() && (!is_symlink || follow_directory_symlinks) {
             return Ok(Some(WalkEntryKind::Directory));
         }
-        Ok((metadata.is_file() && !is_symlink).then_some(WalkEntryKind::File))
+        // Metadata and other document files may be symlinked into a skills root. As with
+        // get_metadata(), classify the resolved target so callers can load those files.
+        Ok(metadata.is_file().then_some(WalkEntryKind::File))
     }
 }
 
@@ -1283,10 +1285,10 @@ mod walk_tests {
         Ok(())
     }
 
-    /// A tab in a regular filename must keep it distinct from the neighboring symlink.
+    /// A tab in a regular filename must keep it distinct from a neighboring file symlink.
     #[cfg(unix)]
     #[test]
-    fn sync_walk_preserves_tabs_and_skips_the_neighboring_file_symlink() -> io::Result<()> {
+    fn sync_walk_preserves_tabs_and_includes_neighboring_file_symlink() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let external = tempfile::tempdir()?;
         let target = external.path().join("SKILL.md");
@@ -1310,10 +1312,16 @@ mod walk_tests {
         assert_eq!(
             outcome,
             WalkOutcome {
-                entries: vec![WalkEntry {
-                    path: PathUri::from_host_native_path(regular)?,
-                    kind: WalkEntryKind::File,
-                }],
+                entries: vec![
+                    WalkEntry {
+                        path: PathUri::from_host_native_path(regular)?,
+                        kind: WalkEntryKind::File,
+                    },
+                    WalkEntry {
+                        path: root.join("SKILL.md").expect("valid symlink path"),
+                        kind: WalkEntryKind::File,
+                    }
+                ],
                 ..Default::default()
             }
         );

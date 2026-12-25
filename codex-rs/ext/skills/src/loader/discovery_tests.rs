@@ -15,6 +15,7 @@ use crate::loader::io_test_support::RecordingFileSystem;
 
 use super::SkillDiscovery;
 use super::SkillDiscoveryLayout;
+use super::SkillMetadataDiscovery;
 use super::discover_skills;
 
 fn write_skill(root: &Path, directory: &str) {
@@ -92,7 +93,7 @@ async fn discovers_hidden_directory_through_visible_symlink() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn ignores_symlinked_skill_files_and_directory_cycles() {
+async fn discovers_symlinked_skill_files_and_ignores_directory_cycles() {
     let root = TempDir::new().expect("root temp dir");
     let external = TempDir::new().expect("external temp dir");
     write_skill(external.path(), "external");
@@ -121,10 +122,41 @@ async fn ignores_symlinked_skill_files_and_directory_cycles() {
             .collect::<Vec<_>>(),
         vec![
             canonical_uri(root.path())
+                .join("linked-file/SKILL.md")
+                .expect("valid linked skill URI"),
+            canonical_uri(root.path())
                 .join("cycle/demo/SKILL.md")
                 .expect("valid skill URI"),
         ]
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn discovers_symlinked_skill_metadata_files() {
+    let root = TempDir::new().expect("root temp dir");
+    let external = TempDir::new().expect("external temp dir");
+    write_skill(root.path(), "demo");
+    fs::write(
+        external.path().join("openai.yaml"),
+        "policy:\n  allow_implicit_invocation: false\n",
+    )
+    .expect("write metadata target");
+    fs::create_dir_all(root.path().join("demo/agents")).expect("create metadata directory");
+    std::os::unix::fs::symlink(
+        external.path().join("openai.yaml"),
+        root.path().join("demo/agents/openai.yaml"),
+    )
+    .expect("create metadata symlink");
+
+    let discovery = discover(root.path()).await;
+
+    assert_eq!(discovery.skills.len(), 1);
+    assert!(matches!(
+        &discovery.skills[0].metadata,
+        SkillMetadataDiscovery::Present(path)
+            if path == &canonical_uri(root.path()).join("demo/agents/openai.yaml").expect("valid metadata URI")
+    ));
 }
 
 #[tokio::test]
